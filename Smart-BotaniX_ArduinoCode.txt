@@ -1,0 +1,179 @@
+#define BLYNK_TEMPLATE_ID "TMPL3WOQoFe4N"
+#define BLYNK_TEMPLATE_NAME "esp"
+#define BLYNK_AUTH_TOKEN "4KRKt-xe_Ee0_2JQnIGCyEwfuPBYU54U"
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include "DHT.h"
+
+// --- WiFi ---
+char ssid[] = "YOUR_WIFI_NAME";
+char pass[] = "YOUR_WIFI_PASSWORD";
+
+// --- DHT Sensor ---
+#define DHTPIN 14
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
+
+// --- LCD ---
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// --- Soil Moisture ---
+#define SOIL_PIN 34
+
+// --- LDR Sensor ---
+#define LDR_PIN 33
+
+// --- Relays ---
+#define MOTOR_RELAY 26
+#define LIGHT_RELAY 27
+
+// Moisture thresholds
+int dryThreshold = 25;
+int wetThreshold = 80;
+
+bool motorRunning = false;
+
+// Page switching
+unsigned long lastPageSwitch = 0;
+int page = 0;
+
+// ---------- BLYNK MOTOR CONTROL ----------
+BLYNK_WRITE(V3) {
+  int value = param.asInt();
+  digitalWrite(MOTOR_RELAY, value ? LOW : HIGH);
+  motorRunning = value;
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  dht.begin();
+  lcd.init();
+  lcd.backlight();
+
+  pinMode(MOTOR_RELAY, OUTPUT);
+  pinMode(LIGHT_RELAY, OUTPUT);
+  pinMode(LDR_PIN, INPUT);
+
+  digitalWrite(MOTOR_RELAY, HIGH);
+  digitalWrite(LIGHT_RELAY, HIGH);
+
+  lcd.setCursor(0,0);
+  lcd.print(" Smart Botanix ");
+  lcd.setCursor(0,1);
+  lcd.print(" System Ready ");
+  delay(2000);
+  lcd.clear();
+}
+
+void loop() {
+  Blynk.run();
+
+  // -------- READ SENSORS --------
+  float humidity = dht.readHumidity();
+  float temp = dht.readTemperature();
+
+  int soilRaw = analogRead(SOIL_PIN);
+  int moisture = map(soilRaw, 4095, 0, 0, 100);
+  moisture = constrain(moisture, 0, 100);
+
+  int ldrValue = digitalRead(LDR_PIN);
+  bool isDark = (ldrValue == 0);
+
+  // -------- AUTO MOTOR CONTROL --------
+  if (moisture < dryThreshold) {
+    digitalWrite(MOTOR_RELAY, LOW);
+    motorRunning = true;
+    Blynk.virtualWrite(V3, 1);
+  }
+  if (motorRunning && moisture > wetThreshold) {
+    digitalWrite(MOTOR_RELAY, HIGH);
+    motorRunning = false;
+    Blynk.virtualWrite(V3, 0);
+  }
+
+  // -------- LIGHT CONTROL --------
+  if (isDark)
+    digitalWrite(LIGHT_RELAY, LOW);
+  else
+    digitalWrite(LIGHT_RELAY, HIGH);
+
+  // -------- SEND DATA TO BLYNK --------
+  Blynk.virtualWrite(V0, temp);
+  Blynk.virtualWrite(V1, humidity);
+  Blynk.virtualWrite(V2, moisture);
+  Blynk.virtualWrite(V4, isDark ? 1 : 0);
+
+  // -------- PAGE SWITCHING --------
+  if (millis() - lastPageSwitch > 2000) {
+    lastPageSwitch = millis();
+    page++;
+    if (page > 4) page = 0;
+    lcd.clear();
+  }
+
+  // ========= LCD PAGES =========
+  if (page == 0) {
+    lcd.setCursor(0,0);
+    lcd.print("Temp:");
+    lcd.print(temp);
+    lcd.print("C");
+
+    lcd.setCursor(0,1);
+    lcd.print("Hum :");
+    lcd.print(humidity);
+    lcd.print("%");
+  }
+
+  if (page == 1) {
+    lcd.setCursor(0,0);
+    lcd.print("Moisture:");
+    lcd.print(moisture);
+    lcd.print("%");
+
+    lcd.setCursor(0,1);
+    lcd.print("Motor:");
+    lcd.print(motorRunning ? "ON " : "OFF");
+  }
+
+  if (page == 2) {
+    lcd.setCursor(0,0);
+    lcd.print("Light:");
+    lcd.print(isDark ? "Dark " : "Bright");
+
+    lcd.setCursor(0,1);
+    lcd.print("Relay:");
+    lcd.print(isDark ? "ON " : "OFF");
+  }
+
+  if (page == 3) {
+    lcd.setCursor(0,0);
+    lcd.print("M:");
+    lcd.print(moisture);
+    lcd.print("% L:");
+    lcd.print(isDark ? "DARK" : "LITE");
+
+    lcd.setCursor(0,1);
+    lcd.print("T:");
+    lcd.print(temp);
+    lcd.print(" H:");
+    lcd.print(humidity);
+  }
+
+  if (page == 4) {
+    lcd.setCursor(0,0);
+    lcd.print("Motor:");
+    lcd.print(motorRunning ? "ON " : "OFF");
+
+    lcd.setCursor(0,1);
+    lcd.print("Light:");
+    lcd.print(isDark ? "ON " : "OFF");
+  }
+
+  delay(150);
+}
